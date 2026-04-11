@@ -1,7 +1,14 @@
-from tkinter import Button, Label, Toplevel, Listbox, messagebox, Entry, Frame
-import settings
 import random
+from tkinter import Button, Entry, Frame, Label, Listbox, Toplevel, messagebox, filedialog
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.utils import get_column_letter
+from turtle import width
+
+import settings
 from database import Database
+from utils import height_prct, width_prct
+
 
 class Cell:
     all = []
@@ -12,8 +19,14 @@ class Cell:
     game_timer = None
     game_active = True
     username_label = None
+    first_click = False
 
-    def __init__(self, x, y, is_mine=False):
+    def __init__(
+        self,
+        x,
+        y,
+        is_mine=False,
+    ):
         self.is_mine = is_mine
         self.is_opened = False
         self.is_mine_candidate = False
@@ -23,27 +36,40 @@ class Cell:
         Cell.all.append(self)
 
     def create_btn_object(self, location):
-        btn = Button(location, width=12, height=4)
-        btn.bind('<Button-1>', self.left_click_actions)
-        btn.bind('<Button-3>', self.right_click_actions)
+        btn = Button(
+            location,
+            width=4,
+            height=2
+        )
+        btn.bind("<Button-1>", self.left_click_actions)
+        btn.bind("<Button-3>", self.right_click_actions)
         self.cell_btn_object = btn
 
     @staticmethod
     def create_cell_count_label(location):
-        lbl = Label(location, bg='black', fg='white',
-                    text=f"Cells Left: {Cell.cell_count}", font=("", 30))
+        lbl = Label(
+            location,
+            bg="black",
+            fg="white",
+            text=f"Cells Left: {Cell.cell_count}",
+            font=("", 30),
+        )
         Cell.cell_count_label_object = lbl
 
-    # ---------- GAME LOGIC ----------
-    def left_click_actions(self, event):
+    # GAME LOGIC
+    def left_click_actions(self, _):
+        if not Cell.first_click:
+            Cell.randomize_mines(self)
+            Cell.first_click = True
+
         if not Cell.game_active:
             return
         if self.is_mine:
             self.show_mine()
         else:
             self.reveal_cell()
-        self.cell_btn_object.unbind('<Button-1>')
-        self.cell_btn_object.unbind('<Button-3>')
+        self.cell_btn_object.unbind("<Button-1>")
+        self.cell_btn_object.unbind("<Button-3>")
 
     def reveal_cell(self):
         """Recursively reveal cells, handling zero‑mine cascades safely."""
@@ -51,9 +77,16 @@ class Cell:
             return
         self.is_opened = True
         Cell.cell_count -= 1
-        self.cell_btn_object.configure(text=self.surrounded_cells_mines_length, bg='SystemButtonFace')
+        self.cell_btn_object.configure(
+            text=self.surrounded_cells_mines_length,
+            bg="black"
+            if self.surrounded_cells_mines_length == 0
+            else "SystemButtonFace",
+        )
         if Cell.cell_count_label_object:
-            Cell.cell_count_label_object.configure(text=f"Cells Left: {Cell.cell_count}")
+            Cell.cell_count_label_object.configure(
+                text=f"Cells Left: {Cell.cell_count}"
+            )
         # Win check
         if Cell.cell_count == settings.MINES_COUNT:
             self.save_game_result("win")
@@ -63,25 +96,25 @@ class Cell:
         if self.surrounded_cells_mines_length == 0:
             for cell in self.surrounding_cells:
                 if not cell.is_mine and not cell.is_opened:
-                    cell.reveal_cell()
+                    cell.reveal_cell()  # recursive call for zero‑mine neighbours
 
     def show_mine(self):
         # Reveal all mines on loss
-        self.cell_btn_object.configure(bg='red')
+        self.cell_btn_object.configure(bg="red")
         for cell in Cell.all:
             if cell.is_mine and cell.cell_btn_object:
-                cell.cell_btn_object.configure(bg='red')
+                cell.cell_btn_object.configure(bg="red")
         self.save_game_result("loss")
         Cell.end_game(won=False)
 
-    def right_click_actions(self, event):
+    def right_click_actions(self, _):
         if not Cell.game_active:
             return
         if not self.is_mine_candidate:
-            self.cell_btn_object.configure(bg='blue')
+            self.cell_btn_object.configure(bg="blue")
             self.is_mine_candidate = True
         else:
-            self.cell_btn_object.configure(bg='SystemButtonFace')
+            self.cell_btn_object.configure(bg="SystemButtonFace")
             self.is_mine_candidate = False
 
     @staticmethod
@@ -89,20 +122,20 @@ class Cell:
         Cell.game_active = False
         for cell in Cell.all:
             if cell.cell_btn_object:
-                cell.cell_btn_object.unbind('<Button-1>')
-                cell.cell_btn_object.unbind('<Button-3>')
-                cell.cell_btn_object.config(state='disabled')
+                cell.cell_btn_object.unbind("<Button-1>")
+                cell.cell_btn_object.unbind("<Button-3>")
+                cell.cell_btn_object.config(state="disabled")
         msg = "Congratulations! You won!" if won else "You hit a mine! Game Over."
         messagebox.showinfo("Game Over", msg)
 
-    # ---------- DATABASE SAVE ----------
+    #  DATABASE SAVE
     def save_game_result(self, result):
         if Cell.current_user_id is None:
             return
         db = Database()
         time_taken = Cell.game_timer() if Cell.game_timer else 0
 
-        # FIX BUG 2: derive difficulty from settings
+        # derive difficulty from settings
         if settings.GRID_SIZE == 6:
             difficulty = "Beginner"
         elif settings.GRID_SIZE == 10:
@@ -116,28 +149,28 @@ class Cell:
             time_seconds=time_taken,
             result=result,
             board_size=settings.GRID_SIZE,
-            mines_count=settings.MINES_COUNT
+            mines_count=settings.MINES_COUNT,
         )
         db.close()
 
-    # ---------- SURROUNDING CELLS HELPERS ----------
+    # SURROUNDING CELLS HELPERS
     def get_cell_by_axis(self, x, y):
         for cell in Cell.all:
             if cell.x == x and cell.y == y:
                 return cell
         return None
 
-    @property
+    @property  # read only attribute
     def surrounding_cells(self):
         cells = [
-            self.get_cell_by_axis(self.x-1, self.y-1),
-            self.get_cell_by_axis(self.x-1, self.y),
-            self.get_cell_by_axis(self.x-1, self.y+1),
-            self.get_cell_by_axis(self.x, self.y-1),
-            self.get_cell_by_axis(self.x, self.y+1),
-            self.get_cell_by_axis(self.x+1, self.y-1),
-            self.get_cell_by_axis(self.x+1, self.y),
-            self.get_cell_by_axis(self.x+1, self.y+1)
+            self.get_cell_by_axis(self.x - 1, self.y - 1),
+            self.get_cell_by_axis(self.x - 1, self.y),
+            self.get_cell_by_axis(self.x - 1, self.y + 1),
+            self.get_cell_by_axis(self.x, self.y - 1),
+            self.get_cell_by_axis(self.x, self.y + 1),
+            self.get_cell_by_axis(self.x + 1, self.y - 1),
+            self.get_cell_by_axis(self.x + 1, self.y),
+            self.get_cell_by_axis(self.x + 1, self.y + 1),
         ]
         return [c for c in cells if c is not None]
 
@@ -152,8 +185,11 @@ class Cell:
 
     # ---------- MINE PLACEMENT ----------
     @staticmethod
-    def randomize_mines():
-        picked = random.sample(Cell.all, settings.MINES_COUNT)
+    def randomize_mines(clicked_cell):
+        filtered = filter(
+            lambda cell: cell.x != clicked_cell.x and cell.y != clicked_cell.y, Cell.all
+        )
+        picked = random.sample(list(filtered), settings.MINES_COUNT)
         for cell in picked:
             cell.is_mine = True
 
@@ -184,7 +220,9 @@ class StatsWindow:
         self.win.geometry("800x500")
         self.win.resizable(False, False)
 
-        Label(self.win, text=f"Games played by: {self.username}", font=("", 14, "bold")).pack(pady=5)
+        Label(
+            self.win, text=f"Games played by: {self.username}", font=("", 14, "bold")
+        ).pack(pady=5)
 
         self.listbox = Listbox(self.win, width=100, height=12)
         self.listbox.pack(pady=10)
@@ -200,10 +238,24 @@ class StatsWindow:
 
         btn_frame = Frame(self.win)
         btn_frame.pack(pady=5)
-        Button(btn_frame, text="Delete Selected", command=self.delete_selected, bg="orange").pack(side="left", padx=5)
-        Button(btn_frame, text="Change Username", command=self.update_username, bg="lightblue").pack(side="left", padx=5)
-        Button(btn_frame, text="All Players History", command=self.show_all_history, bg="lightgreen").pack(side="left", padx=5)
-        Button(btn_frame, text="Close", command=self.win.destroy).pack(side="left", padx=5)
+        Button(
+            btn_frame, text="Delete Selected", command=self.delete_selected, bg="orange"
+        ).pack(side="left", padx=5)
+        Button(
+            btn_frame,
+            text="Change Username",
+            command=self.update_username,
+            bg="lightblue",
+        ).pack(side="left", padx=5)
+        Button(
+            btn_frame,
+            text="All Players History",
+            command=self.show_all_history,
+            bg="lightgreen",
+        ).pack(side="left", padx=5)
+        Button(btn_frame, text="Close", command=self.win.destroy).pack(
+            side="left", padx=5
+        )
 
     def delete_selected(self):
         if not self.stats:
@@ -252,8 +304,9 @@ class StatsWindow:
                 StatsWindow()
             else:
                 messagebox.showerror("Error", "Username already taken or invalid")
-        Button(update_win, text="Update", command=apply).pack(pady=10)
 
+        Button(update_win, text="Update", command=apply).pack(pady=10)
+        
     def show_all_history(self):
         db_all = Database()
         all_stats = db_all.get_all_stats()
@@ -261,13 +314,54 @@ class StatsWindow:
         if not all_stats:
             messagebox.showinfo("No Data", "No game records found from any player.")
             return
+
         all_win = Toplevel(self.win)
         all_win.title("All Players' Game History")
         all_win.geometry("900x500")
         all_win.resizable(False, False)
+
         all_listbox = Listbox(all_win, width=110, height=15)
         all_listbox.pack(pady=10)
         for row in all_stats:
             display = f"{row[0]} | {row[6][:19]} | {row[1]} | {row[2]} sec | {row[3]} | Board: {row[4]}x{row[4]} | Mines: {row[5]}"
             all_listbox.insert("end", display)
+
+        def export_to_excel():
+            filepath = filedialog.asksaveasfilename(
+                defaultextension=".xlsx",
+                filetypes=[("Excel Files", "*.xlsx")],
+                title="Save Game History As",
+                initialfile="game_history.xlsx",
+            )
+            if not filepath:
+                return  # User cancelled
+
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "Game History"
+
+            headers = ["Player", "Result", "Time (sec)", "Difficulty", "Board Size", "Mines", "Date"]
+            header_font = Font(name="Arial", bold=True, color="FFFFFF")
+            header_fill = PatternFill("solid", start_color="4F81BD")
+            header_alignment = Alignment(horizontal="center")
+
+            for col, header in enumerate(headers, start=1):
+                cell = ws.cell(row=1, column=col, value=header)
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.alignment = header_alignment
+
+            for row in all_stats:
+                ws.append([row[0], row[1], row[2], row[3], f"{row[4]}x{row[4]}", row[5], row[6][:19]])
+
+            col_widths = [20, 10, 12, 15, 12, 8, 22]
+            for col, width in enumerate(col_widths, start=1):
+                ws.column_dimensions[get_column_letter(col)].width = width
+
+            wb.save(filepath)
+            messagebox.showinfo("Export Successful", f"Game history saved to:\n{filepath}")
+
+        Button(all_win, text="Export to Excel", command=export_to_excel).pack(pady=5)
         Button(all_win, text="Close", command=all_win.destroy).pack(pady=5)
+        
+        
